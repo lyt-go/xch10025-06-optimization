@@ -26,22 +26,29 @@ class Store:
                     for name, rows in SEED_ROWS.items()
                 ],
             )
+            # 种子新增模块时补建空表；已有记录保持不动。
+            db.executemany(
+                "INSERT OR IGNORE INTO modules VALUES (?,?)",
+                [(name, "[]") for name in SEED_ROWS],
+            )
 
     def connect(self):
         return sqlite3.connect(self.path, timeout=10)
 
     @contextmanager
     def edit(self, module):
+        """开启跨模块写事务：事务内读取的其他模块也会在提交时一并落盘。"""
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            records = {module: self.read(db, module)}
+            token = self.active.set((db, records))
             try:
                 yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                for name, rows in records.items():
+                    db.execute(
+                        "UPDATE modules SET records=? WHERE name=?",
+                        (json.dumps(rows, ensure_ascii=False), name),
+                    )
             finally:
                 self.active.reset(token)
 
@@ -58,8 +65,10 @@ class Store:
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            db, records = active
+            if module not in records:
+                records[module] = self.read(db, module)
+            return records[module]
         with closing(self.connect()) as db:
             return self.read(db, module)
 

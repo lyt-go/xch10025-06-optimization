@@ -48,6 +48,10 @@ def list_data_links() -> dict:
          "source": "cooperation_project", "target": "annual_summary", "length": 3,
          "nodes": ["cooperation_project","research_output","annual_summary"],
          "desc": "合作项目产出研究成果，纳入年度总结报告"},
+        {"id": "L9", "name": "观测签到→数据分析→覆盖核对→行为观测",
+         "source": "observation_checkin", "target": "behavior_observe", "length": 4,
+         "nodes": ["observation_checkin","data_analysis","coverage_ledger","behavior_observe"],
+         "desc": "观测队签到证明覆盖时段，分析员交付覆盖结论并签发核对，观测队据此确认免巡"},
     ]
     return {"links": links, "total": len(links)}
 

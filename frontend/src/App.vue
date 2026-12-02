@@ -17,6 +17,7 @@
           <option value="李雪茹">李雪茹（生态学家）</option>
           <option value="王国栋">王国栋（数据分析师）</option>
           <option value="陈小东">陈小东（野外考察）</option>
+          <option value="扎西">扎西（野外考察）</option>
         </select>
       </div>
     </aside>
@@ -53,6 +54,7 @@ const navItems = [
   { label: "救护记录", path: "/rescue_record" },
   { label: "遗传样本", path: "/genetic_sample" },
   { label: "巡护记录", path: "/patrol_record" },
+  { label: "观测签到", path: "/observation_checkin" },
   { label: "影像档案", path: "/photo_archive" },
   { label: "研究成果", path: "/research_output" },
   { label: "威胁评估", path: "/threat_assessment" },
@@ -60,6 +62,7 @@ const navItems = [
   { label: "公众宣教", path: "/public_education" },
   { label: "合作项目", path: "/cooperation_project" },
   { label: "数据分析", path: "/data_analysis" },
+  { label: "覆盖核对", path: "/coverage_ledger" },
   { label: "年度总结", path: "/annual_summary" },
 ]
 </script>

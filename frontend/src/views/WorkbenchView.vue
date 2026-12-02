@@ -69,7 +69,13 @@
       <tbody>
         <tr v-for="row in rows" :key="String(row.id)" :data-testid="`row-${row.id}`"
             :data-status="String(row.status)" :class="{ 'row-abnormal': row.abnormal, 'row-pending': row.pending }">
-          <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '—' }}</td>
+          <td v-for="(column, index) in meta.fields" :key="column">
+            <template v-if="index === 0">
+              <button class="link detail-link" type="button" :data-testid="`detail-${row.id}`"
+                      @click="toggleRowRefs(row)">{{ row[column] ?? '—' }}</button>
+            </template>
+            <template v-else>{{ row[column] ?? '—' }}</template>
+          </td>
           <td>
             <span class="status-badge" :class="`status-${String(row.status).replace(/\s/g,'-')}`">
               {{ row.status }}
@@ -90,7 +96,7 @@
               type="button"
               :data-testid="`action-${row.id}-${action}`"
               :disabled="isActionDisabled(action, row)"
-              @click="runAction(action, row)"
+              @click="openAction(action, row)"
             >
               {{ action }}
             </button>
@@ -130,18 +136,94 @@
       </form>
     </div>
 
-    <!-- 跨模块引用详情面板 -->
-    <div v-if="expandedRow" class="ref-panel">
-      <h4>{{ meta.entity }} {{ expandedRow.id }} 的跨模块关联</h4>
-      <div v-if="getRowRefs(expandedRow).length" class="ref-grid">
-        <div v-for="ref in getRowRefs(expandedRow)" :key="ref.module + ref.id" class="ref-card">
-          <span class="ref-module">{{ ref.module }}</span>
-          <span>#{{ ref.id }}</span>
-          <span class="ref-status">{{ ref.status }}</span>
+    <!-- 记录详情：跨模块关联 + 动作写入的口径字段 -->
+    <div v-if="expandedRow" class="ref-panel" :data-testid="`detail-panel-${expandedRow.id}`">
+      <h4>{{ meta.entity }} {{ expandedRow.id }} 详情</h4>
+      <p v-if="detailLoading" class="empty-state">正在读取详情…</p>
+      <template v-else>
+        <dl class="detail-grid">
+          <div v-for="item in detailEntries(expandedRow)" :key="item.label" class="detail-item">
+            <dt>{{ item.label }}</dt>
+            <dd>{{ item.value }}</dd>
+          </div>
+        </dl>
+        <!-- 当夜群次：把原始合计与核实区间分开显示，避免把 70 当核实结果 -->
+        <div v-if="nightGroup(expandedRow).recordIds.length" class="detail-block">
+          <h5>当夜群次 · {{ nightGroup(expandedRow).night }}</h5>
+          <p class="detail-note">
+            当夜原始观测合计 {{ nightGroup(expandedRow).rawTotal || '—' }} 只（未核实不合并）；
+            核实状态：<strong>{{ nightGroup(expandedRow).verified ? '已核' : '未核实' }}</strong>
+            <template v-if="nightGroup(expandedRow).verified">，当夜群次 {{ nightGroup(expandedRow).interval }} 只</template>
+          </p>
         </div>
-      </div>
-      <p v-else class="empty-state">暂无跨模块关联</p>
+
+        <!-- 对照追溯：已提交的对照必须能回查两份原记录和实际采用的区间 -->
+        <div v-if="hasTrace(expandedRow)" class="detail-block">
+          <h5>对照追溯</h5>
+          <table class="data-table trace-table">
+            <thead>
+              <tr><th>角色</th><th>原记录</th><th>观测对象</th><th>原始只数</th><th>当夜群次区间</th><th>状态</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="record in traceRecords(expandedRow).records" :key="`${record.role}-${record.id}`">
+                <td>{{ record.role }}</td>
+                <td><a :href="`#/behavior_observe?open=${record.id}`">#{{ record.id }}</a></td>
+                <td>{{ record.subject }}</td>
+                <td>{{ record.original }}</td>
+                <td>{{ record.group || '—' }}</td>
+                <td>{{ record.status }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="detail-note">
+            采用区间：对比夜 {{ traceRecords(expandedRow).compareInterval || '—' }} 只，
+            基准夜 {{ traceRecords(expandedRow).baseInterval || '—' }} 只；
+            方向：<strong>{{ traceRecords(expandedRow).direction }}</strong>
+            <template v-if="traceRecords(expandedRow).degree">（对比夜{{ traceRecords(expandedRow).degree }}）</template>
+            <template v-if="traceRecords(expandedRow).difference">，差值 {{ traceRecords(expandedRow).difference }} 只</template>
+          </p>
+          <p v-if="traceRecords(expandedRow).canContinue" class="detail-ok">足以继续作对照。</p>
+          <p v-else class="detail-warn">
+            不足以继续对照，待补复核：{{ traceRecords(expandedRow).pending.join('；') }}
+          </p>
+          <p :class="traceRecords(expandedRow).coverageReady ? 'detail-ok' : 'detail-warn'">
+            覆盖时段核对：{{ traceRecords(expandedRow).coverageMessage }}
+            <template v-if="traceRecords(expandedRow).coverageReady">
+              —— 可以先行交付覆盖结论，不必等群次方向核实。
+            </template>
+          </p>
+        </div>
+
+        <div v-for="item in detailObjects(expandedRow)" :key="item.label" class="detail-block">
+          <h5>{{ item.label }}</h5>
+          <pre class="detail-json">{{ JSON.stringify(item.value, null, 2) }}</pre>
+        </div>
+        <h5>跨模块关联</h5>
+        <div v-if="getRowRefs(expandedRow).length" class="ref-grid">
+          <div v-for="ref in getRowRefs(expandedRow)" :key="ref.module + ref.id" class="ref-card">
+            <span class="ref-module">{{ ref.module }}</span>
+            <span>#{{ ref.id }}</span>
+            <span class="ref-status">{{ ref.status }}</span>
+          </div>
+        </div>
+        <p v-else class="empty-state">暂无跨模块关联</p>
+      </template>
       <button class="btn" @click="expandedRow = null">关闭</button>
+    </div>
+
+    <!-- 需要参数的动作用于填写审核口径，例如重合只数区间 -->
+    <div v-if="actingRow" class="modal-backdrop" data-testid="action-modal">
+      <form class="modal" @submit.prevent="submitAction">
+        <h3>{{ actingAction }} · {{ meta.entity }} {{ actingRow.id }}</h3>
+        <label v-for="field in actionInputFields(actingAction)" :key="field" class="create-field">
+          <span>{{ field }}</span>
+          <input v-model="actionValues[field]" :data-testid="`action-input-${field}`" />
+        </label>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="actingRow = null">取消</button>
+          <button class="btn primary" data-testid="submit-action" type="submit">确认</button>
+        </div>
+      </form>
     </div>
 
     <footer class="page-foot">
@@ -157,10 +239,12 @@ import { availableRoles, useWorkbench } from '@/composables/useWorkbench'
 const props = defineProps<{ moduleKey: string }>()
 const {
   meta, rows, total, errorMessage, filters, filterFields, showCreate, creating,
-  createValues, createWarnings, expandedRow, currentRole, canCreate, crossRefs,
-  stats, statusSummary, getRowRefs, toggleRowRefs, getAvailableActions,
-  isWarnAction, isActionDisabled, onFieldChange, resetFilters, exportRows,
-  openCreate, submitCreate, runAction,
+  createValues, createWarnings, expandedRow, detailLoading, actingRow, actingAction,
+  actionValues, currentRole, canCreate, crossRefs, stats, statusSummary,
+  getRowRefs, toggleRowRefs, detailEntries, detailObjects, traceRecords, hasTrace,
+  nightGroup, actionInputFields,
+  openAction, submitAction, getAvailableActions, isWarnAction, isActionDisabled,
+  onFieldChange, resetFilters, exportRows, openCreate, submitCreate, reload,
 } = useWorkbench(() => props.moduleKey)
 </script>
 
@@ -183,6 +267,17 @@ const {
   font-size: 12px;
 }
 .link-tag:hover { background: #dce9cc; }
+.detail-link { padding: 0; font-weight: 500; }
+.detail-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 16px; margin: 0 0 12px; }
+.detail-item dt { font-size: 12px; color: #64748b; }
+.detail-item dd { margin: 2px 0 0; font-size: 13px; color: #1e293b; word-break: break-all; }
+.detail-block { margin: 10px 0; }
+.detail-block h5, .ref-panel h5 { margin: 12px 0 6px; font-size: 13px; }
+.detail-json { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px; font-size: 12px; white-space: pre-wrap; max-height: 320px; overflow: auto; }
+.detail-note { font-size: 12px; color: #475569; margin: 4px 0 10px; }
+.detail-ok { font-size: 12px; color: #166534; }
+.detail-warn { font-size: 12px; color: #b45309; }
+.trace-table { margin: 6px 0 4px; font-size: 12px; }
 .role-select {
   padding: 6px 10px;
   border: 1px solid #9eafa4;

@@ -15,6 +15,10 @@ class BaseModuleService:
     ACTION_RULES: dict[str, str] = {}
     NEGATIVE_ACTIONS: list[str] = []
     ACTION_HOLD = None
+    # 动作是否需要携带参数（例如登记重合只数区间）。默认动作只有动作名。
+    ACCEPTS_ACTION_VALUES = False
+    # 动作可写入的字段；除常规登记字段外，模块可声明只由动作维护的字段。
+    ACTION_VALUE_FIELDS: list[str] = []
 
     # 跨模块验证：{目标字段: (来源模块, 来源字段, 状态条件)}
     CROSS_VALIDATE: dict[str, tuple[str, str, list[str] | None]] = {}
@@ -98,9 +102,23 @@ class BaseModuleService:
                     errors.append(f"{field_name}「{value}」状态为「{current_status}」，需要状态为「{allowed}」")
         return errors
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def run_action(
+        self, entry_id: int, action: str, values: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any] | None, str]:
         with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+            record = store.find(self.MODULE, entry_id)
+            backup = dict(record) if record is not None else None
+            if values and self.ACCEPTS_ACTION_VALUES and record is not None:
+                writable = set(self.LIST_FIELDS) | set(self.ACTION_VALUE_FIELDS)
+                for field, value in values.items():
+                    if field in writable:
+                        record[field] = value if value is not None else ""
+            entry, message = self._run_action(entry_id, action)
+            if entry is None and record is not None and backup is not None:
+                # 动作失败时不留下审核参数，避免口径字段与状态不一致。
+                record.clear()
+                record.update(backup)
+            return entry, message
 
     def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)
